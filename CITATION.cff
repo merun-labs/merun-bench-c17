@@ -5,6 +5,7 @@ version: "1.1.0"
 date-released: "2026-12-16"
 license: MIT
 repository-code: "https://github.com/merun-labs/merun-bench-c17"
+doi: "10.5281/zenodo.25305911"
 authors:
   - family-names: "Morbeck"
     given-names: "R."

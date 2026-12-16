@@ -1,6 +1,7 @@
 # merun-bench-c17
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25305911.svg)](https://doi.org/10.5281/zenodo.25305911)
 [![Standard: ISO C17](https://img.shields.io/badge/Standard-ISO%20C17-00599C.svg)]()
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0009--8291--4263-A6CE39.svg)](https://orcid.org/0009-0009-8291-4263)
 [![Bitcoin Prior Art](https://img.shields.io/badge/Bitcoin%20Block-%23980431-F7931A.svg)](proof/registrarobra/README.md)
@@ -73,12 +74,12 @@ Evaluated identically across **Windows 11 / `AMD Ryzen 9 3950X` (`MSVC 19.50 /O2
 
 - **`ZND-01`** ([`abba-bench-c17`](https://doi.org/10.5281/zenodo.25294443)): Palindromic ABBA interleaving, `rIQR <= 5%` gate & Class A/B/C taxonomy.
 - **`ZND-02`** ([`l1i-footprint-bench`](https://doi.org/10.5281/zenodo.25294686)): Beyond SLOC — Functional Density & L1I cache budgets (`32 KiB` vs. `64 KiB`).
-- **`ZND-03`** (`os-noise-bench-c17`): OS scheduler noise, Windows Core-0 DPC tax vs. Linux hybrid P/E-core & CFS breakdown.
-- **`ZND-04`** (`ci-regression-gate-c17`): Local zero-cloud CI regression detection (`+2.0%` MDE, `0.0%` FAR across `560` trials).
-- **`ZND-05`** (`blind-artifact-audit`): Six-gate (`G1`–`G6`) adversarial blind artifact review protocol.
+- **`ZND-03`** ([`os-noise-bench-c17`](https://doi.org/10.5281/zenodo.25305915)): OS scheduler noise, Windows Core-0 DPC tax vs. Linux hybrid P/E-core & CFS breakdown.
+- **`ZND-04`** ([`ci-regression-gate-c17`](https://doi.org/10.5281/zenodo.25305919)): Local zero-cloud CI regression detection (`+2.0%` MDE, `0.0%` FAR across `560` trials).
+- **`ZND-05`** ([`blind-artifact-audit`](https://doi.org/10.5281/zenodo.25305926)): Six-gate (`G1`–`G6`) adversarial blind artifact review protocol.
 - **`ZND-06`** ([`isa-gate-c17`](https://doi.org/10.5281/zenodo.25294688)): Six-class static assembly ISA gates across 3 compilers and 2 ABIs.
-- **`ZND-32`** (`prereg-sha256-bench`): Cryptographic `SHA-256` pre-registration & virgin-seed derivation against $p$-hacking.
-- **`ZND-33`** (`merun-bench-c17` — *this repository*): Unified single-header C17 library (`merun_bench.h`) + cross-platform CLI blind auditor (`merun_audit.py`).
+- **`ZND-32`** ([`prereg-sha256-bench`](https://doi.org/10.5281/zenodo.25305924)): Cryptographic `SHA-256` pre-registration & virgin-seed derivation against $p$-hacking.
+- **`ZND-33`** ([`merun-bench-c17`](https://doi.org/10.5281/zenodo.25305911) — *this repository*): Unified single-header C17 library (`merun_bench.h`) + cross-platform CLI blind auditor (`merun_audit.py`).
 
 ## Quick Reproduction
 
