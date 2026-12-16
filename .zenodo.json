@@ -1,0 +1,25 @@
+{
+  "title": "merun-bench-c17: MerunBench v1.0 Single-Header ISO C17 Adversarial Benchmarking Suite (ZND-33)",
+  "description": "Flagship zero-dependency single-header ISO C17 benchmarking library (merun_bench.h) and blind CLI auditor (merun_audit.py) accompanying ZND-33 ('MerunBench v1.0'). Unifies FIPS 180-4 SHA-256 pre-registration and virgin-seed derivation (ZND-32), Core >= 2 pinning (ZND-03), mandatory bit-exact parity (ZND-01), palindromic ABBA interleaving with fail-closed rIQR <= 5% gating and exact sign testing (ZND-01/04), static disassembly ISA gates (ZND-06), and 6-gate blind JSON auditing (ZND-05) with < 90 us harness overhead.",
+  "upload_type": "software",
+  "access_right": "open",
+  "license": "MIT",
+  "creators": [
+    {
+      "name": "Morbeck, R.",
+      "affiliation": "Merun Labs, Brasília, DF, Brazil",
+      "orcid": "0009-0009-8291-4263"
+    }
+  ],
+  "keywords": [
+    "MerunBench",
+    "single-header ISO C17",
+    "ABBA interleaving",
+    "cryptographic pre-registration",
+    "static ISA gates",
+    "blind artifact audit",
+    "microbenchmarking",
+    "reproducibility"
+  ],
+  "language": "eng"
+}

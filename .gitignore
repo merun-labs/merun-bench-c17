@@ -1,0 +1,11 @@
+*.exe
+*.obj
+*.o
+*.pdb
+*.ilk
+*.asm
+*.out
+__pycache__/
+*.pyc
+merun_bench_report.json
+merun_bench_manifest.json
