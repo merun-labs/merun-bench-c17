@@ -36,12 +36,12 @@ def verify_commitment(manifest_str: str, beacon: str, claimed_commit: str, claim
 
 
 def audit_disasm_symbol(asm_text: str, symbol: str) -> dict:
-    """Counts forbidden ISA instructions inside a named disassembly symbol."""
+    """Counts forbidden ISA instructions inside a named disassembly symbol (MSVC dumpbin or GNU/LLVM objdump)."""
     in_sym = False
     counts = {"insns": 0, "fp": 0, "fma": 0, "div": 0, "chkstk": 0, "evex": 0}
-    sym_hdr = re.compile(rf"^\s*{re.escape(symbol)}\s*:", re.M)
-    next_hdr = re.compile(r"^[A-Za-z_?@.$][A-Za-z0-9_?@.$<>]*\s*:")
-    insn_re = re.compile(r"^\s*[0-9A-Fa-f]{4,16}:\s+(?:[0-9A-Fa-f]{2}\s+)+\s*([A-Za-z].*)$")
+    sym_hdr = re.compile(rf"^(?:[0-9A-Fa-f]+\s+<{re.escape(symbol)}(?:\.[^>]*)?>|\s*{re.escape(symbol)})\s*:", re.M)
+    next_hdr = re.compile(r"^(?:[0-9A-Fa-f]+\s+<[^>]+>|[A-Za-z_?@.$][A-Za-z0-9_?@.$<>]*)\s*:")
+    insn_re = re.compile(r"^\s*[0-9A-Fa-f]{3,16}:\s+(?:[0-9A-Fa-f]{2}\s+)+\s*([A-Za-z].*)$")
 
     for line in asm_text.splitlines():
         if not in_sym:
@@ -145,7 +145,7 @@ def main() -> int:
     bundle = json.loads(args.bundle_json.read_text(encoding="utf-8"))
     rep = audit_bundle(bundle, manifest_str, args.beacon, args.asm, args.zero_fp_sym, args.max_riqr)
 
-    print(f"MERUN_AUDIT v1.0 | G1_COMMIT={rep['g1_commitment']} | elapsed={rep['elapsed_us']:.1f} us")
+    print(f"MERUN_AUDIT v1.1 | G1_COMMIT={rep['g1_commitment']} | elapsed={rep['elapsed_us']:.1f} us")
     for sym, c in rep["g3_isa"].items():
         print(f"  ISA_GATE {sym:<28} insns={c['insns']:3d} FP={c['fp']} FMA={c['fma']} DIV={c['div']} CHK={c['chkstk']} EVEX={c['evex']} -> {'PASS' if c['pass'] else 'FAIL'}")
     all_match = True

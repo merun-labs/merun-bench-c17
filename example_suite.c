@@ -1,8 +1,8 @@
 /*
- * example_suite.c — MerunBench v1.0 End-to-End Reference Suite (ZND-33)
- * Demonstrates all 4 taxonomy verdicts on real silicon via single-header
- * `merun_bench.h`, emits `merun_bench_report.json` for `merun_audit.py`,
- * and measures harness scheduling + SHA-256 pre-registration overhead.
+ * example_suite.c — MerunBench v1.1 End-to-End Reference Suite (ZND-33)
+ * Demonstrates all 4 taxonomy verdicts + auto-batching (<100 ns) on real
+ * silicon via single-header `merun_bench.h`, emits `merun_bench_report.json`
+ * for `merun_audit.py`, and measures harness + SHA-256 pre-reg overhead.
  *
  * Author:  R. Morbeck (Merun Labs, Brasilia, DF, Brazil)
  * ORCID:   0009-0009-8291-4263
@@ -19,7 +19,7 @@ typedef struct {
     uint32_t pop_data[POP_N];
     int32_t  fir_q16_in[FIR_N];
     double   fir_fp64_in[FIR_N];
-    uint8_t  scrub_buf[SCRUB_LARGE];
+    uint64_t scrub_buf[SCRUB_LARGE / 8u]; /* 8-byte aligned; strict-aliasing safe */
 } suite_ctx_t;
 
 static suite_ctx_t g_ctx;
@@ -90,42 +90,67 @@ MB_NOINLINE static uint64_t fir3_q16_sat_cand(void *vctx, uint64_t seed) {
 }
 
 /* --- Case 4 (CONDITIONAL_C): Memory Scrubbing Crossover (64 B vs. 16 KiB) --- */
-static inline void scrub_vol_u64(void *ptr, size_t n) {
+static inline void scrub_vol_u64(uint64_t *ptr, size_t n_bytes) {
     volatile uint64_t *p = (volatile uint64_t *)ptr;
-    for (size_t i = 0; i < n / 8u; ++i) p[i] = 0;
+    for (size_t i = 0; i < n_bytes / 8u; ++i) p[i] = 0;
 }
-static inline void scrub_os(void *ptr, size_t n) {
+static inline void scrub_os(void *ptr, size_t n_bytes) {
 #ifdef _WIN32
-    SecureZeroMemory(ptr, n);
+    SecureZeroMemory(ptr, n_bytes);
+#elif defined(__GLIBC__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    explicit_bzero(ptr, n_bytes);
 #else
     volatile uint8_t *p = (volatile uint8_t *)ptr;
-    for (size_t i = 0; i < n; ++i) p[i] = 0;
+    for (size_t i = 0; i < n_bytes; ++i) p[i] = 0;
 #endif
 }
 
 MB_NOINLINE static uint64_t scrub_64_os(void *vctx, uint64_t seed) {
     suite_ctx_t *c = (suite_ctx_t *)vctx;
-    c->scrub_buf[0] = (uint8_t)seed;
+    volatile uint8_t *v = (volatile uint8_t *)c->scrub_buf;
+    v[0] = (uint8_t)seed;
+    v[63] = (uint8_t)(seed >> 8);
     scrub_os(c->scrub_buf, 64u);
-    return (uint64_t)c->scrub_buf[0] + (uint64_t)c->scrub_buf[63];
+    return (uint64_t)v[0] + (uint64_t)v[63];
 }
 MB_NOINLINE static uint64_t scrub_64_u64(void *vctx, uint64_t seed) {
     suite_ctx_t *c = (suite_ctx_t *)vctx;
-    c->scrub_buf[0] = (uint8_t)seed;
+    volatile uint8_t *v = (volatile uint8_t *)c->scrub_buf;
+    v[0] = (uint8_t)seed;
+    v[63] = (uint8_t)(seed >> 8);
     scrub_vol_u64(c->scrub_buf, 64u);
-    return (uint64_t)c->scrub_buf[0] + (uint64_t)c->scrub_buf[63];
+    return (uint64_t)v[0] + (uint64_t)v[63];
 }
 MB_NOINLINE static uint64_t scrub_16k_os(void *vctx, uint64_t seed) {
     suite_ctx_t *c = (suite_ctx_t *)vctx;
-    c->scrub_buf[0] = (uint8_t)seed;
+    volatile uint8_t *v = (volatile uint8_t *)c->scrub_buf;
+    v[0] = (uint8_t)seed;
+    v[SCRUB_LARGE - 1u] = (uint8_t)(seed >> 8);
     scrub_os(c->scrub_buf, SCRUB_LARGE);
-    return (uint64_t)c->scrub_buf[0] + (uint64_t)c->scrub_buf[SCRUB_LARGE - 1u];
+    return (uint64_t)v[0] + (uint64_t)v[SCRUB_LARGE - 1u];
 }
 MB_NOINLINE static uint64_t scrub_16k_u64(void *vctx, uint64_t seed) {
     suite_ctx_t *c = (suite_ctx_t *)vctx;
-    c->scrub_buf[0] = (uint8_t)seed;
+    volatile uint8_t *v = (volatile uint8_t *)c->scrub_buf;
+    v[0] = (uint8_t)seed;
+    v[SCRUB_LARGE - 1u] = (uint8_t)(seed >> 8);
     scrub_vol_u64(c->scrub_buf, SCRUB_LARGE);
-    return (uint64_t)c->scrub_buf[0] + (uint64_t)c->scrub_buf[SCRUB_LARGE - 1u];
+    return (uint64_t)v[0] + (uint64_t)v[SCRUB_LARGE - 1u];
+}
+
+/* --- Case 5 (AUTO-BATCHED <100 ns): Single-word popcount auto-calibrated --- */
+MB_NOINLINE static uint64_t popcnt32_kern_1w(void *vctx, uint64_t seed) {
+    (void)vctx;
+    uint32_t x = (uint32_t)(seed * 2654435761u), c = 0;
+    while (x) { x &= (x - 1u); ++c; }
+    return (uint64_t)c;
+}
+MB_NOINLINE static uint64_t popcnt32_swar_1w(void *vctx, uint64_t seed) {
+    (void)vctx;
+    uint32_t x = (uint32_t)(seed * 2654435761u);
+    x = x - ((x >> 1) & 0x55555555u);
+    x = (x & 0x33333333u) + ((x >> 2) & 0x33333333u);
+    return (uint64_t)((((x + (x >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24);
 }
 
 /* --- Harness self-overhead micro-probe --- */
@@ -154,7 +179,7 @@ int main(void) {
     int pinned_core = mb_pin_core(2) ? 2 : (mb_pin_core(0) ? 0 : -1);
 
     /* Step 1: Cryptographic Pre-Registration & Virgin Seed Derivation (ZND-32) */
-    const char *manifest = "{\"suite\":\"merun-bench-c17\",\"version\":\"1.0.0\",\"rounds\":15,\"max_riqr_pct\":5.0}";
+    const char *manifest = "{\"suite\":\"merun-bench-c17\",\"version\":\"1.1.0\",\"rounds\":15,\"max_riqr_pct\":5.0}";
     const char *beacon   = "merun-public-beacon-2026-12-16";
     char commit_hex[65];
 
@@ -167,8 +192,8 @@ int main(void) {
 
     init_ctx(virgin_seed);
 
-    /* Step 2: Execute 5 grounded benchmark cases */
-    mb_result_t results[5];
+    /* Step 2: Execute 6 grounded benchmark cases (including auto-batched <100 ns kernel) */
+    mb_result_t results[6];
 
     mb_config_t c1 = { "popcount_swar_vs_kernighan", 15, 8, 2, 5.0, 0, 0, "" };
     results[0] = mb_run_abba(&c1, popcount_kernighan, popcount_swar, &g_ctx, virgin_seed);
@@ -185,6 +210,9 @@ int main(void) {
     mb_config_t c5 = { "scrub_16KiB_vol64_vs_os",    15, 3, 400,  5.0, 0, 1, "Class C crossover ~512B: OS rep stosb wins >=1KiB" };
     results[4] = mb_run_abba(&c5, scrub_16k_os, scrub_16k_u64, &g_ctx, virgin_seed);
 
+    mb_config_t c6 = { "popcnt32_1w_autobatch",      15, 3, 0,    5.0, 0, 0, "" };
+    results[5] = mb_run_abba(&c6, popcnt32_kern_1w, popcnt32_swar_1w, &g_ctx, virgin_seed);
+
     /* Harness overhead measurement */
     double t_oh0 = mb_timer_now_ns();
     mb_config_t c_noop = { "harness_noop_overhead", 15, 3, 1000, 100.0, 0, 0, "" };
@@ -192,12 +220,12 @@ int main(void) {
     double harness_us = (mb_timer_now_ns() - t_oh0) / 1000.0;
 
     mb_print_markdown_header();
-    for (int i = 0; i < 5; ++i) mb_print_markdown_row(&results[i]);
+    for (int i = 0; i < 6; ++i) mb_print_markdown_row(&results[i]);
 
     printf("\nHARNESS_OVERHEAD total_15_ABBA_rounds=%.2f us | noop_per_iter=%.2f ns\n",
            harness_us, r_noop.base_ns.median);
 
-    if (!mb_write_json_bundle("merun_bench_report.json", commit_hex, virgin_seed, results, 5)) {
+    if (!mb_write_json_bundle("merun_bench_report.json", commit_hex, virgin_seed, results, 6)) {
         fprintf(stderr, "ERROR writing merun_bench_report.json\n");
         return 1;
     }

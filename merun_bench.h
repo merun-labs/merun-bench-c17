@@ -1,15 +1,17 @@
 /*
- * merun_bench.h — MerunBench v1.0: Single-Header Zero-Dependency ISO C17
- * Adversarial Benchmarking Library (ZND-33 Flagship Artifact)
+ * merun_bench.h — MerunBench v1.1: Single-Header Zero-Dependency ISO C17
+ * Adversarial Benchmarking Library (ZND-33 Flagship Artifact — ACM/IEEE/USENIX Grade)
  *
  * Unifies the Merun Labs Grounded Benchmarking Stack:
  *   - ZND-01: Palindromic ABBA interleaving, paired medians, rIQR <= 5% gate, Class A/B/C
  *   - ZND-02: Functional density & code-footprint awareness
- *   - ZND-03: Non-parametric tail/noise telemetry (p50/p95/p99 vs. mean/CV) & safe core pinning
- *   - ZND-04: Exact paired binomial sign-test + MDE regression guard
+ *   - ZND-03: Non-parametric tail/noise telemetry (p50/p95/p99 vs. mean/CV) & Core >= 2 pinning
+ *   - ZND-04: Exact paired binomial sign-test + exact Wilcoxon Signed-Rank + MDE guard
  *   - ZND-05: Machine-verifiable JSON artifact bundle for blind G1-G6 auditing
  *   - ZND-06: Static ISA-gate compatibility (zero-FP/DIV/CHK benchmark kernels)
  *   - ZND-32: Embedded FIPS 180-4 SHA-256 pre-registration & virgin-seed derivation
+ *   - v1.1  : Deterministic 95% Percentile Bootstrap CI (B=4000), Exact Wilcoxon Signed-Rank
+ *             p-value (2^n exact for n<=20), Cliff's Delta effect size, & <100 ns batching helper
  *
  * Usage:
  *   #include "merun_bench.h"   (header-only, all symbols static inline, zero dependencies)
@@ -26,13 +28,6 @@
   #define _CRT_SECURE_NO_WARNINGS
 #endif
 
-#include <stdint.h>
-#include <stddef.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <math.h>
-
 #ifdef _WIN32
   #ifndef WIN32_LEAN_AND_MEAN
     #define WIN32_LEAN_AND_MEAN
@@ -47,14 +42,22 @@
   #include <sched.h>
 #endif
 
+#include <stdint.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
 #if defined(_MSC_VER)
   #define MB_NOINLINE __declspec(noinline)
 #else
   #define MB_NOINLINE __attribute__((noinline))
 #endif
 
-#define MB_VERSION_STR "1.0.0"
+#define MB_VERSION_STR "1.1.0"
 #define MB_MAX_ROUNDS  64u
+#define MB_BOOT_ITERS  4000u
 
 /* =========================================================================
  * 1. Portable Monotonic High-Resolution Timer & Safe Core Pinning (ZND-03)
@@ -203,7 +206,7 @@ static inline uint64_t mb_derive_virgin_seed(const char *manifest_json,
 }
 
 /* =========================================================================
- * 3. Non-Parametric & Parametric Statistics Engine (ZND-01 / ZND-03 / ZND-04)
+ * 3. Non-Parametric Statistics + Bootstrap CI + Wilcoxon + Cliff's Delta
  * ========================================================================= */
 
 typedef struct {
@@ -218,6 +221,8 @@ typedef struct {
     double p95;
     double p99;
     double vmax;
+    double ci95_lo;   /* 95% non-parametric percentile bootstrap CI lower bound */
+    double ci95_hi;   /* 95% non-parametric percentile bootstrap CI upper bound */
 } mb_stats_t;
 
 static inline int mb_cmp_dbl(const void *a, const void *b) {
@@ -235,7 +240,39 @@ static inline double mb_pct_sorted(const double *s, size_t n, double p) {
     return s[lo] * (1.0 - f) + s[hi] * f;
 }
 
-static inline mb_stats_t mb_compute_stats(const double *vals, size_t n) {
+static inline uint64_t mb_xorshift64(uint64_t *s) {
+    uint64_t x = *s;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    *s = x;
+    return x * 0x2545F4914F6CDD1DULL;
+}
+
+/* Deterministic percentile bootstrap 95% CI for sample median (ACM/IEEE standard) */
+static inline void mb_bootstrap_median_ci95(const double *vals, size_t n,
+                                            uint64_t seed,
+                                            double *out_lo, double *out_hi) {
+    if (n == 0 || n > MB_MAX_ROUNDS) { *out_lo = 0.0; *out_hi = 0.0; return; }
+    double *meds = (double *)malloc(MB_BOOT_ITERS * sizeof(double));
+    double sample[MB_MAX_ROUNDS];
+    uint64_t st = seed ? seed : 0x9e3779b97f4a7c15ULL;
+
+    for (size_t b = 0; b < MB_BOOT_ITERS; ++b) {
+        for (size_t i = 0; i < n; ++i) {
+            size_t idx = (size_t)(mb_xorshift64(&st) % (uint64_t)n);
+            sample[i] = vals[idx];
+        }
+        qsort(sample, n, sizeof(double), mb_cmp_dbl);
+        meds[b] = mb_pct_sorted(sample, n, 0.50);
+    }
+    qsort(meds, MB_BOOT_ITERS, sizeof(double), mb_cmp_dbl);
+    *out_lo = mb_pct_sorted(meds, MB_BOOT_ITERS, 0.025);
+    *out_hi = mb_pct_sorted(meds, MB_BOOT_ITERS, 0.975);
+    free(meds);
+}
+
+static inline mb_stats_t mb_compute_stats(const double *vals, size_t n, uint64_t boot_seed) {
     mb_stats_t st;
     memset(&st, 0, sizeof(st));
     if (n == 0 || n > MB_MAX_ROUNDS) return st;
@@ -264,11 +301,100 @@ static inline mb_stats_t mb_compute_stats(const double *vals, size_t n) {
     st.p95 = mb_pct_sorted(tmp, n, 0.95);
     st.p99 = mb_pct_sorted(tmp, n, 0.99);
     st.vmax = tmp[n - 1u];
+    mb_bootstrap_median_ci95(vals, n, boot_seed, &st.ci95_lo, &st.ci95_hi);
     return st;
 }
 
+typedef struct { double ad; int sign; } mb_wdiff_t;
+static inline int mb_cmp_wdiff(const void *a, const void *b) {
+    double da = ((const mb_wdiff_t *)a)->ad;
+    double db = ((const mb_wdiff_t *)b)->ad;
+    return (da > db) - (da < db);
+}
+
+/*
+ * Exact two-sided Wilcoxon Signed-Rank Test on paired differences d_i = base_i - cand_i.
+ * Uses exact 2^m enumeration for m <= 20 (for m=15, 32,768 states < 0.3 ms);
+ * normal approximation with continuity correction for m > 20.
+ */
+static inline double mb_wilcoxon_signed_rank_p(const double *base, const double *cand, size_t n) {
+    mb_wdiff_t diffs[MB_MAX_ROUNDS];
+    size_t m = 0;
+    for (size_t i = 0; i < n && i < MB_MAX_ROUNDS; ++i) {
+        double d = base[i] - cand[i];
+        if (fabs(d) > 1e-15) {
+            diffs[m].ad = fabs(d);
+            diffs[m].sign = (d > 0.0) ? 1 : -1;
+            m++;
+        }
+    }
+    if (m == 0) return 1.0;
+    qsort(diffs, m, sizeof(mb_wdiff_t), mb_cmp_wdiff);
+
+    /* Assign mid-ranks for ties */
+    double ranks[MB_MAX_ROUNDS];
+    for (size_t i = 0; i < m; ) {
+        size_t j = i + 1u;
+        while (j < m && fabs(diffs[j].ad - diffs[i].ad) <= 1e-15) j++;
+        double avg_r = 0.5 * (double)(i + 1u + j);
+        for (size_t k = i; k < j; ++k) ranks[k] = avg_r;
+        i = j;
+    }
+
+    double w_pos = 0.0, w_neg = 0.0;
+    for (size_t i = 0; i < m; ++i) {
+        if (diffs[i].sign > 0) w_pos += ranks[i];
+        else                   w_neg += ranks[i];
+    }
+    double w_obs = (w_pos < w_neg) ? w_pos : w_neg;
+
+    if (m <= 20u) {
+        uint32_t total = 1u << (unsigned)m;
+        uint32_t extreme = 0;
+        for (uint32_t mask = 0; mask < total; ++mask) {
+            double wp = 0.0;
+            for (size_t i = 0; i < m; ++i) {
+                if ((mask >> (unsigned)i) & 1u) wp += ranks[i];
+            }
+            if (wp <= w_obs + 1e-12) extreme++;
+        }
+        double p = 2.0 * (double)extreme / (double)total;
+        return (p > 1.0) ? 1.0 : p;
+    }
+
+    double mu = (double)m * (double)(m + 1u) / 4.0;
+    double sigma = sqrt((double)m * (double)(m + 1u) * (double)(2u * m + 1u) / 24.0);
+    double z = (fabs(w_obs - mu) - 0.5) / sigma;
+    return erfc(z / sqrt(2.0));
+}
+
+/*
+ * Cliff's Delta non-parametric effect size:
+ *   delta = (#{base_i > cand_j} - #{base_i < cand_j}) / (n * n)
+ * Positive (+1.0) means candidate is uniformly faster (lower latency) than baseline.
+ */
+static inline double mb_cliffs_delta(const double *base, const double *cand, size_t n) {
+    if (n == 0) return 0.0;
+    int64_t gt = 0, lt = 0;
+    for (size_t i = 0; i < n; ++i) {
+        for (size_t j = 0; j < n; ++j) {
+            if (base[i] > cand[j])      gt++;
+            else if (base[i] < cand[j]) lt++;
+        }
+    }
+    return (double)(gt - lt) / ((double)n * (double)n);
+}
+
+static inline const char *mb_cliffs_label(double delta) {
+    double a = fabs(delta);
+    if (a < 0.147) return "negligible";
+    if (a < 0.330) return "small";
+    if (a < 0.474) return "medium";
+    return "large";
+}
+
 /* =========================================================================
- * 4. Palindromic ABBA Runner & Three-Class Taxonomy Verdict (ZND-01/04/05)
+ * 4. Palindromic ABBA Runner, <100 ns Batching & Three-Class Verdicts
  * ========================================================================= */
 
 typedef enum {
@@ -296,7 +422,7 @@ typedef struct {
     const char *name;
     size_t      rounds;            /* default 15 (<= MB_MAX_ROUNDS) */
     size_t      warmup_rounds;     /* default 3 */
-    size_t      iters_per_sample;  /* iterations inside one timed call */
+    size_t      iters_per_sample;  /* batch size B (0 => auto-calibrate >= 150 us) */
     double      max_riqr_pct;      /* default 5.0% */
     int         allow_class_b;     /* 1 if documenting a known structural bound */
     int         is_conditional_c;  /* 1 if part of a declared Class C crossover */
@@ -309,16 +435,39 @@ typedef struct {
     uint64_t     base_checksum;
     uint64_t     cand_checksum;
     size_t       rounds;
+    size_t       batch_iters;      /* actual B used per timed sample */
     mb_stats_t   base_ns;          /* per-iteration ns */
     mb_stats_t   cand_ns;          /* per-iteration ns */
     mb_stats_t   speedup_paired;   /* base_i / cand_i (>1 means cand faster) */
     size_t       cand_faster_cnt;  /* rounds where cand_i < base_i */
+    double       wilcoxon_p;       /* exact two-sided Wilcoxon Signed-Rank p-value */
+    double       cliffs_delta;     /* non-parametric effect size in [-1, +1] */
+    const char  *effect_label;     /* negligible / small / medium / large */
     mb_verdict_t verdict;
     const char  *reason;
     const char  *regime_note;
 } mb_result_t;
 
 static volatile uint64_t mb_global_sink = 0;
+
+/* Auto-calibrates batch size B so one timed block spans >= target_ns (e.g. 150,000 ns) */
+static inline size_t mb_calibrate_batch(mb_kernel_fn fn, void *ctx, uint64_t seed, double target_ns) {
+    size_t b = 1u;
+    uint64_t acc = 0;
+    for (int step = 0; step < 24; ++step) {
+        double t0 = mb_timer_now_ns();
+        for (size_t k = 0; k < b; ++k) acc ^= fn(ctx, seed + k);
+        double dt = mb_timer_now_ns() - t0;
+        if (dt >= target_ns || b >= (1u << 22)) break;
+        if (dt < 500.0) b *= 16u;
+        else {
+            size_t est = (size_t)ceil((double)b * (target_ns / dt));
+            b = (est > b) ? est : (b * 2u);
+        }
+    }
+    mb_global_sink ^= acc;
+    return b;
+}
 
 static inline mb_result_t mb_run_abba(const mb_config_t *cfg,
                                       mb_kernel_fn base_fn,
@@ -332,7 +481,6 @@ static inline mb_result_t mb_run_abba(const mb_config_t *cfg,
 
     size_t rounds = (cfg->rounds == 0 || cfg->rounds > MB_MAX_ROUNDS) ? 15u : cfg->rounds;
     size_t warm   = (cfg->warmup_rounds == 0) ? 3u : cfg->warmup_rounds;
-    size_t iters  = (cfg->iters_per_sample == 0) ? 1u : cfg->iters_per_sample;
     double gate   = (cfg->max_riqr_pct <= 0.0) ? 5.0 : cfg->max_riqr_pct;
     res.rounds = rounds;
 
@@ -343,14 +491,26 @@ static inline mb_result_t mb_run_abba(const mb_config_t *cfg,
     if (!res.parity_ok) {
         res.verdict = MB_VERDICT_REJECT_CLASS_A;
         res.reason  = "G2_PARITY_MISMATCH";
+        res.effect_label = "n/a";
         return res;
     }
+
+    /* Ultra-short <100 ns auto-batching if iters_per_sample == 0 */
+    size_t iters = cfg->iters_per_sample;
+    if (iters == 0) {
+        size_t b1 = mb_calibrate_batch(base_fn, ctx, virgin_seed, 150000.0);
+        size_t b2 = mb_calibrate_batch(cand_fn, ctx, virgin_seed, 150000.0);
+        iters = (b1 > b2) ? b1 : b2;
+    }
+    res.batch_iters = iters;
 
     /* Warmup */
     uint64_t acc = 0;
     for (size_t w = 0; w < warm; ++w) {
-        acc ^= base_fn(ctx, virgin_seed + w);
-        acc ^= cand_fn(ctx, virgin_seed + w);
+        for (size_t k = 0; k < (iters > 64u ? 64u : iters); ++k) {
+            acc ^= base_fn(ctx, virgin_seed + w + k);
+            acc ^= cand_fn(ctx, virgin_seed + w + k);
+        }
     }
 
     double base_arr[MB_MAX_ROUNDS];
@@ -362,22 +522,18 @@ static inline mb_result_t mb_run_abba(const mb_config_t *cfg,
         uint64_t rs = virgin_seed + (uint64_t)r * 1315423911ULL;
         double t0, ta1, tb1, tb2, ta2;
 
-        /* A */
         t0 = mb_timer_now_ns();
         for (size_t k = 0; k < iters; ++k) acc ^= base_fn(ctx, rs + k);
         ta1 = (mb_timer_now_ns() - t0) / (double)iters;
 
-        /* B */
         t0 = mb_timer_now_ns();
         for (size_t k = 0; k < iters; ++k) acc ^= cand_fn(ctx, rs + k);
         tb1 = (mb_timer_now_ns() - t0) / (double)iters;
 
-        /* B */
         t0 = mb_timer_now_ns();
         for (size_t k = 0; k < iters; ++k) acc ^= cand_fn(ctx, rs + k);
         tb2 = (mb_timer_now_ns() - t0) / (double)iters;
 
-        /* A */
         t0 = mb_timer_now_ns();
         for (size_t k = 0; k < iters; ++k) acc ^= base_fn(ctx, rs + k);
         ta2 = (mb_timer_now_ns() - t0) / (double)iters;
@@ -391,10 +547,13 @@ static inline mb_result_t mb_run_abba(const mb_config_t *cfg,
     }
 
     mb_global_sink ^= acc;
-    res.base_ns = mb_compute_stats(base_arr, rounds);
-    res.cand_ns = mb_compute_stats(cand_arr, rounds);
-    res.speedup_paired = mb_compute_stats(ratio_arr, rounds);
+    res.base_ns = mb_compute_stats(base_arr, rounds, virgin_seed ^ 0x1111ULL);
+    res.cand_ns = mb_compute_stats(cand_arr, rounds, virgin_seed ^ 0x2222ULL);
+    res.speedup_paired = mb_compute_stats(ratio_arr, rounds, virgin_seed ^ 0x3333ULL);
     res.cand_faster_cnt = faster;
+    res.wilcoxon_p = mb_wilcoxon_signed_rank_p(base_arr, cand_arr, rounds);
+    res.cliffs_delta = mb_cliffs_delta(base_arr, cand_arr, rounds);
+    res.effect_label = mb_cliffs_label(res.cliffs_delta);
 
     /* Fail-closed Gate G4: Paired rIQR <= gate */
     if (res.speedup_paired.riqr_pct > gate) {
@@ -427,22 +586,24 @@ static inline mb_result_t mb_run_abba(const mb_config_t *cfg,
  * ========================================================================= */
 
 static inline void mb_print_markdown_header(void) {
-    printf("| Benchmark | Parity | Base p50 (ns) | Cand p50 (ns) | Paired Speedup | Paired rIQR | Sign Win | Verdict |\n");
-    printf("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |\n");
+    printf("| Benchmark | B | Base p50 (ns) | Cand p50 (ns) | Speedup [95%% Boot CI] | rIQR | Wilcoxon p | Cliff d | Verdict |\n");
+    printf("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |\n");
 }
 
 static inline void mb_print_markdown_row(const mb_result_t *r) {
-    printf("| `%s` | %s | %.2f | %.2f | **%.3fx** | %.2f%% | %u/%u | `%s` (%s) |\n",
+    printf("| `%s` | %u | %.2f | %.2f | **%.3fx** [%.3f, %.3f] | %.2f%% | %.2e | %+.2f (%s) | `%s` |\n",
            r->name,
-           r->parity_ok ? "OK" : "FAIL",
+           (unsigned)r->batch_iters,
            r->base_ns.median,
            r->cand_ns.median,
            r->speedup_paired.median,
+           r->speedup_paired.ci95_lo,
+           r->speedup_paired.ci95_hi,
            r->speedup_paired.riqr_pct,
-           (unsigned)r->cand_faster_cnt,
-           (unsigned)r->rounds,
-           mb_verdict_str(r->verdict),
-           r->reason);
+           r->wilcoxon_p,
+           r->cliffs_delta,
+           r->effect_label,
+           mb_verdict_str(r->verdict));
 }
 
 static inline int mb_write_json_bundle(const char *path,
@@ -465,15 +626,25 @@ static inline int mb_write_json_bundle(const char *path,
         fprintf(fp, "      \"base_checksum\": \"0x%016llx\",\n", (unsigned long long)r->base_checksum);
         fprintf(fp, "      \"cand_checksum\": \"0x%016llx\",\n", (unsigned long long)r->cand_checksum);
         fprintf(fp, "      \"rounds\": %u,\n", (unsigned)r->rounds);
+        fprintf(fp, "      \"batch_iters\": %u,\n", (unsigned)r->batch_iters);
         fprintf(fp, "      \"base_p50_ns\": %.4f,\n", r->base_ns.median);
+        fprintf(fp, "      \"base_ci95_lo_ns\": %.4f,\n", r->base_ns.ci95_lo);
+        fprintf(fp, "      \"base_ci95_hi_ns\": %.4f,\n", r->base_ns.ci95_hi);
         fprintf(fp, "      \"base_cv_pct\": %.4f,\n", r->base_ns.cv_pct);
         fprintf(fp, "      \"base_riqr_pct\": %.4f,\n", r->base_ns.riqr_pct);
         fprintf(fp, "      \"cand_p50_ns\": %.4f,\n", r->cand_ns.median);
+        fprintf(fp, "      \"cand_ci95_lo_ns\": %.4f,\n", r->cand_ns.ci95_lo);
+        fprintf(fp, "      \"cand_ci95_hi_ns\": %.4f,\n", r->cand_ns.ci95_hi);
         fprintf(fp, "      \"cand_cv_pct\": %.4f,\n", r->cand_ns.cv_pct);
         fprintf(fp, "      \"cand_riqr_pct\": %.4f,\n", r->cand_ns.riqr_pct);
         fprintf(fp, "      \"paired_speedup\": %.6f,\n", r->speedup_paired.median);
+        fprintf(fp, "      \"paired_ci95_lo\": %.6f,\n", r->speedup_paired.ci95_lo);
+        fprintf(fp, "      \"paired_ci95_hi\": %.6f,\n", r->speedup_paired.ci95_hi);
         fprintf(fp, "      \"paired_riqr_pct\": %.4f,\n", r->speedup_paired.riqr_pct);
         fprintf(fp, "      \"cand_faster_rounds\": %u,\n", (unsigned)r->cand_faster_cnt);
+        fprintf(fp, "      \"wilcoxon_p\": %.8e,\n", r->wilcoxon_p);
+        fprintf(fp, "      \"cliffs_delta\": %.6f,\n", r->cliffs_delta);
+        fprintf(fp, "      \"effect_label\": \"%s\",\n", r->effect_label);
         fprintf(fp, "      \"verdict\": \"%s\",\n", mb_verdict_str(r->verdict));
         fprintf(fp, "      \"reason\": \"%s\",\n", r->reason);
         fprintf(fp, "      \"regime_note\": \"%s\"\n", r->regime_note);

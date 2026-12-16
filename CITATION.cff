@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use this artifact or protocol, please cite it as below."
-title: "merun-bench-c17: MerunBench v1.0 Single-Header ISO C17 Adversarial Benchmarking Suite (ZND-33)"
-version: "1.0.0"
+title: "merun-bench-c17: MerunBench v1.1 Single-Header ISO C17 Adversarial Benchmarking Suite (ZND-33)"
+version: "1.1.0"
 date-released: "2026-12-16"
 license: MIT
 repository-code: "https://github.com/merun-labs/merun-bench-c17"
