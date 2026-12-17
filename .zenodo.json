@@ -1,6 +1,6 @@
 {
   "title": "merun-bench-c17: MerunBench v1.1 Single-Header ISO C17 Adversarial Benchmarking Suite (ZND-33)",
-  "description": "v1.1.0 (ACM/IEEE/USENIX empirical standard) single-header ISO C17 benchmarking library (merun_bench.h) and cross-platform blind CLI auditor (merun_audit.py) accompanying ZND-33. Unifies embedded FIPS 180-4 SHA-256 pre-registration, Core-2 pinning, adaptive sub-100 ns auto-batching, ABBA interleaving, rIQR<=5% gating, deterministic 95% bootstrap CIs (B=4000), exact 2^15 Wilcoxon tests, Cliff's Delta, and dual dumpbin/objdump ISA gates — validated on bare-metal AMD Zen 2 (Win11/MSVC 19.50) and Intel Arrow Lake (Ubuntu 26.04.1/GCC 15.2.0).",
+  "description": "v1.2.0 (ACM/IEEE/USENIX empirical standard) single-header ISO C17 benchmarking library (merun_bench.h) and cross-platform blind CLI auditor (merun_audit.py) accompanying ZND-33. Unifies embedded FIPS 180-4 SHA-256 pre-registration, Core-2 pinning, adaptive sub-100 ns auto-batching, ABBA interleaving, rIQR<=5% gating, deterministic 95% bootstrap CIs (B=4000), exact 2^15 Wilcoxon tests, Cliff's Delta, and dual dumpbin/objdump ISA gates — validated on bare-metal AMD Zen 2 (Win11/MSVC 19.50) and Intel Arrow Lake (Ubuntu 26.04.1/GCC 15.2.0).",
   "upload_type": "software",
   "access_right": "open",
   "license": "MIT",
@@ -22,5 +22,5 @@
     "reproducibility"
   ],
   "language": "eng",
-  "version": "1.1.0"
+  "version": "1.2.0"
 }
