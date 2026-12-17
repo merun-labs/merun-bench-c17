@@ -62,17 +62,22 @@ MB_NOINLINE static uint64_t popcount_bitloop_regressive(void *vctx, uint64_t see
     return total;
 }
 
-/* --- Case 3 (BOUND_CLASS_B): Hardware FP64 vs. Zero-FP Saturating Q16.16 FIR --- */
+/* --- Case 3 (BOUND_CLASS_B): Hardware FP64 vs. Zero-FP Saturating Q16.16 FIR ---
+ * Both kernels evaluate the exact same 3-tap FIR with identical Q16-representable
+ * bias (seed & 15) / 65536.0 on 24-bit inputs (integer multiples of 2^-8), so every
+ * intermediate sum is exact in binary64 (< 2^38 < 2^53) and matches Q16.16 bit-for-bit.
+ * The returned checksum is the true 64-bit fixed-point accumulator (non-trivial parity).
+ */
 MB_NOINLINE static uint64_t fir3_fp64_base(void *vctx, uint64_t seed) {
     const suite_ctx_t *c = (const suite_ctx_t *)vctx;
     double acc = 0.0;
-    double bias = (double)(seed & 15u) * 0.0001;
+    double bias = (double)(seed & 15u) / 65536.0;
     for (size_t i = 1; i + 1 < FIR_N; ++i) {
         acc += 0.25 * c->fir_fp64_in[i - 1] + 0.50 * c->fir_fp64_in[i] + 0.25 * c->fir_fp64_in[i + 1] + bias;
     }
-    /* Prevent dead-code elimination while sharing deterministic verification tag */
-    mb_global_sink ^= (uint64_t)(int64_t)(acc * 65536.0);
-    return (uint64_t)FIR_N ^ (seed & 0xFFu);
+    int64_t acc_q16 = (int64_t)llround(acc * 65536.0);
+    mb_global_sink ^= (uint64_t)acc_q16;
+    return (uint64_t)acc_q16;
 }
 
 MB_NOINLINE static uint64_t fir3_q16_sat_cand(void *vctx, uint64_t seed) {
@@ -80,13 +85,13 @@ MB_NOINLINE static uint64_t fir3_q16_sat_cand(void *vctx, uint64_t seed) {
     int64_t acc = 0;
     int32_t bias = (int32_t)(seed & 15u);
     for (size_t i = 1; i + 1 < FIR_N; ++i) {
-        int64_t s = ((int64_t)c->fir_q16_in[i - 1] + 2 * (int64_t)c->fir_q16_in[i] + (int64_t)c->fir_q16_in[i + 1] + 2) >> 2;
+        int64_t s = ((int64_t)c->fir_q16_in[i - 1] + 2 * (int64_t)c->fir_q16_in[i] + (int64_t)c->fir_q16_in[i + 1]) >> 2;
         if (s > INT32_MAX) s = INT32_MAX;
         if (s < INT32_MIN) s = INT32_MIN;
         acc += s + bias;
     }
     mb_global_sink ^= (uint64_t)acc;
-    return (uint64_t)FIR_N ^ (seed & 0xFFu);
+    return (uint64_t)acc;
 }
 
 /* --- Case 4 (CONDITIONAL_C): Memory Scrubbing Crossover (64 B vs. 16 KiB) --- */
@@ -167,7 +172,7 @@ static void init_ctx(uint64_t seed) {
     }
     for (size_t i = 0; i < FIR_N; ++i) {
         s = s * 6364136223846793005ULL + 1442695040888963407ULL;
-        int32_t v = (int32_t)((int16_t)(s >> 48)) << 8;
+        int32_t v = (int32_t)((int16_t)(s >> 48)) * 256;
         g_ctx.fir_q16_in[i] = v;
         g_ctx.fir_fp64_in[i] = (double)v / 65536.0;
     }
@@ -179,8 +184,8 @@ int main(void) {
     int pinned_core = mb_pin_core(2) ? 2 : (mb_pin_core(0) ? 0 : -1);
 
     /* Step 1: Cryptographic Pre-Registration & Virgin Seed Derivation (ZND-32) */
-    const char *manifest = "{\"suite\":\"merun-bench-c17\",\"version\":\"1.1.0\",\"rounds\":15,\"max_riqr_pct\":5.0}";
-    const char *beacon   = "merun-public-beacon-2026-12-16";
+    const char *manifest = "{\"suite\":\"merun-bench-c17\",\"version\":\"1.2.0\",\"rounds\":15,\"max_riqr_pct\":5.0,\"declared_classes\":{\"fir3_q16sat_vs_fp64\":\"BOUND_CLASS_B\",\"scrub_64B_vol64_vs_os\":\"CONDITIONAL_C\",\"scrub_16KiB_vol64_vs_os\":\"CONDITIONAL_C\"}}";
+    const char *beacon   = "merun-public-beacon-2026-12-17";
     char commit_hex[65];
 
     double t_sha0 = mb_timer_now_ns();
@@ -204,10 +209,10 @@ int main(void) {
     mb_config_t c3 = { "fir3_q16sat_vs_fp64",        15, 3, 24, 5.0, 1, 0, "Class B: 0-FP integer vs pipelined FP64 FPU" };
     results[2] = mb_run_abba(&c3, fir3_fp64_base, fir3_q16_sat_cand, &g_ctx, virgin_seed);
 
-    mb_config_t c4 = { "scrub_64B_vol64_vs_os",      15, 3, 8000, 5.0, 0, 1, "Class C crossover ~512B: vol64 wins <=256B" };
+    mb_config_t c4 = { "scrub_64B_vol64_vs_os",      15, 3, 0,    5.0, 0, 1, "Class C crossover ~512B: vol64 wins <=256B" };
     results[3] = mb_run_abba(&c4, scrub_64_os, scrub_64_u64, &g_ctx, virgin_seed);
 
-    mb_config_t c5 = { "scrub_16KiB_vol64_vs_os",    15, 3, 400,  5.0, 0, 1, "Class C crossover ~512B: OS rep stosb wins >=1KiB" };
+    mb_config_t c5 = { "scrub_16KiB_vol64_vs_os",    15, 3, 0,    5.0, 0, 1, "Class C crossover ~512B: OS rep stosb wins >=1KiB" };
     results[4] = mb_run_abba(&c5, scrub_16k_os, scrub_16k_u64, &g_ctx, virgin_seed);
 
     mb_config_t c6 = { "popcnt32_1w_autobatch",      15, 3, 0,    5.0, 0, 0, "" };
@@ -225,7 +230,7 @@ int main(void) {
     printf("\nHARNESS_OVERHEAD total_15_ABBA_rounds=%.2f us | noop_per_iter=%.2f ns\n",
            harness_us, r_noop.base_ns.median);
 
-    if (!mb_write_json_bundle("merun_bench_report.json", commit_hex, virgin_seed, results, 6)) {
+    if (!mb_write_json_bundle_ex("merun_bench_report.json", commit_hex, virgin_seed, pinned_core, results, 6)) {
         fprintf(stderr, "ERROR writing merun_bench_report.json\n");
         return 1;
     }

@@ -1,0 +1,29 @@
+rm -f example_suite example_suite.exe example_suite.obj example_suite.asm merun_bench_report.json merun_bench_manifest.json
+cc -O2 -std=c17 -Wall -Wextra -Werror -pthread example_suite.c -o example_suite -lm -pthread
+objdump -d -M intel example_suite > example_suite.asm
+./example_suite
+MERUN_BENCH v1.2.0 | pinned_core=2 | COMMIT=eab70164ec42777eeea3fcb9e78aaedc1ebd187e6a82adb38a9043096124f714 | VIRGIN_SEED=15378097496532905149 | prereg_time=11.05 us
+
+| Benchmark | B | Base p50 (ns) | Cand p50 (ns) | Speedup [95% Boot CI] | rIQR | Wilcoxon p | Cliff d | Verdict |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `popcount_swar_vs_kernighan` | 2 | 727564.25 | 18187.25 | **40.004x** [39.943, 40.069] | 0.36% | 6.10e-05 | +1.00 (large) | `APPROVE` |
+| `popcount_bitloop_vs_swar` | 2 | 18183.50 | 578294.50 | **0.031x** [0.031, 0.031] | 0.13% | 6.10e-05 | -1.00 (large) | `REJECT_CLASS_A` |
+| `fir3_q16sat_vs_fp64` | 24 | 12646.94 | 11754.54 | **1.076x** [1.074, 1.077] | 0.28% | 6.10e-05 | +1.00 (large) | `APPROVE` |
+| `scrub_64B_vol64_vs_os` | 84621 | 4.92 | 1.77 | **2.775x** [2.763, 2.776] | 0.52% | 6.10e-05 | +1.00 (large) | `CONDITIONAL_C` |
+| `scrub_16KiB_vol64_vs_os` | 2545 | 58.95 | 205.61 | **0.287x** [0.287, 0.288] | 0.38% | 6.10e-05 | -1.00 (large) | `CONDITIONAL_C` |
+| `popcnt32_1w_autobatch` | 192130 | 12.67 | 0.78 | **16.187x** [15.260, 16.352] | 6.16% | 6.10e-05 | +1.00 (large) | `NOISY_RETRY` |
+
+HARNESS_OVERHEAD total_15_ABBA_rounds=4909.29 us | noop_per_iter=0.59 ns
+JSON_WRITTEN merun_bench_report.json merun_bench_manifest.json
+python3 merun_audit.py merun_bench_report.json --manifest-file merun_bench_manifest.json --beacon "merun-public-beacon-2026-12-17" --asm example_suite.asm --isa-funcs popcount_swar fir3_q16_sat_cand popcnt32_swar_1w
+MERUN_AUDIT v1.2 | G1_COMMIT=PASS | elapsed=1770.2 us
+  ISA_GATE popcount_swar                insns= 52 FP=0 FMA=0 DIV=0 CHK=0 EVEX=0 -> PASS
+  ISA_GATE fir3_q16_sat_cand            insns= 33 FP=0 FMA=0 DIV=0 CHK=0 EVEX=0 -> PASS
+  ISA_GATE popcnt32_swar_1w             insns= 19 FP=0 FMA=0 DIV=0 CHK=0 EVEX=0 -> PASS
+  BENCH    popcount_swar_vs_kernighan   speedup=40.004x rIQR= 0.36% declared=APPROVE        audited=APPROVE        match=True
+  BENCH    popcount_bitloop_vs_swar     speedup= 0.031x rIQR= 0.13% declared=REJECT_CLASS_A audited=REJECT_CLASS_A match=True
+  BENCH    fir3_q16sat_vs_fp64          speedup= 1.076x rIQR= 0.28% declared=APPROVE        audited=APPROVE        match=True
+  BENCH    scrub_64B_vol64_vs_os        speedup= 2.775x rIQR= 0.52% declared=CONDITIONAL_C  audited=CONDITIONAL_C  match=True
+  BENCH    scrub_16KiB_vol64_vs_os      speedup= 0.287x rIQR= 0.38% declared=CONDITIONAL_C  audited=CONDITIONAL_C  match=True
+  BENCH    popcnt32_1w_autobatch        speedup=16.187x rIQR= 6.16% declared=NOISY_RETRY    audited=NOISY_RETRY    match=True
+AUDIT_SUMMARY status=PASS verified_benchmarks=6

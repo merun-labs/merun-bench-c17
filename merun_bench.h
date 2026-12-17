@@ -1,20 +1,20 @@
 /*
- * merun_bench.h — MerunBench v1.1: Single-Header Zero-Dependency ISO C17
- * Adversarial Benchmarking Library (ZND-33 Flagship Artifact — ACM/IEEE/USENIX Grade)
+ * merun_bench.h — MerunBench v1.2: Single-Header Zero-Dependency ISO C17
+ * Adversarial Benchmarking Library (ZND-33 Reference Artifact)
  *
  * Unifies the Merun Labs Grounded Benchmarking Stack:
  *   - ZND-01: Palindromic ABBA interleaving, paired medians, rIQR <= 5% gate, Class A/B/C
- *   - ZND-02: Functional density & code-footprint awareness
  *   - ZND-03: Non-parametric tail/noise telemetry (p50/p95/p99 vs. mean/CV) & Core >= 2 pinning
- *   - ZND-04: Exact paired binomial sign-test + exact Wilcoxon Signed-Rank + MDE guard
- *   - ZND-05: Machine-verifiable JSON artifact bundle for blind G1-G6 auditing
- *   - ZND-06: Static ISA-gate compatibility (zero-FP/DIV/CHK benchmark kernels)
- *   - ZND-32: Embedded FIPS 180-4 SHA-256 pre-registration & virgin-seed derivation
- *   - v1.1  : Deterministic 95% Percentile Bootstrap CI (B=4000), Exact Wilcoxon Signed-Rank
- *             p-value (2^n exact for n<=20), Cliff's Delta effect size, & <100 ns batching helper
+ *   - ZND-04: Exact paired binomial sign-test + exact Wilcoxon Signed-Rank (on ln(ratio))
+ *   - ZND-05: Machine-verifiable JSON artifact bundle (with raw per-round ratios) for blind G1-G6 auditing
+ *   - ZND-06: Static ISA-gate compatibility (zero-FP/DIV/CHK/EVEX benchmark kernels)
+ *   - ZND-32: Embedded FIPS 180-4 SHA-256 pre-registration & virgin-seed derivation (SHA256(C ":" B), uint64_le)
+ *   - v1.2  : Deterministic 95% Percentile Bootstrap CI (B=4000, xorshift64*), exact Wilcoxon Signed-Rank
+ *             p-value on ln(base_i / cand_i) (2^n exact for n<=20; tie-corrected normal approx for n>20),
+ *             exact two-sided binomial sign-test, Cliff's Delta effect size, & <100 ns auto-batching
  *
  * Usage:
- *   #include "merun_bench.h"   (header-only, all symbols static inline, zero dependencies)
+ *   #include "merun_bench.h"   (header-only, all symbols static inline, zero external dependencies)
  *
  * Author:  R. Morbeck (Merun Labs, Brasilia, DF, Brazil)
  * ORCID:   0009-0009-8291-4263
@@ -34,12 +34,14 @@
   #endif
   #include <windows.h>
 #else
-  #ifndef _GNU_SOURCE
+  #if defined(__linux__) && !defined(_GNU_SOURCE)
     #define _GNU_SOURCE
   #endif
   #include <time.h>
-  #include <pthread.h>
-  #include <sched.h>
+  #if defined(__linux__)
+    #include <pthread.h>
+    #include <sched.h>
+  #endif
 #endif
 
 #include <stdint.h>
@@ -55,7 +57,7 @@
   #define MB_NOINLINE __attribute__((noinline))
 #endif
 
-#define MB_VERSION_STR "1.1.0"
+#define MB_VERSION_STR "1.2.0"
 #define MB_MAX_ROUNDS  64u
 #define MB_BOOT_ITERS  4000u
 
@@ -94,11 +96,15 @@ static inline int mb_pin_core(int core_id) {
     DWORD_PTR mask = ((DWORD_PTR)1u) << (unsigned)core_id;
     if ((proc_mask & mask) == 0) return 0;
     return SetThreadAffinityMask(GetCurrentThread(), mask) != 0 ? 1 : 0;
-#else
+#elif defined(__linux__)
     cpu_set_t set;
     CPU_ZERO(&set);
     CPU_SET(core_id, &set);
     return pthread_setaffinity_np(pthread_self(), sizeof(set), &set) == 0 ? 1 : 0;
+#else
+    /* Non-Linux POSIX targets (e.g., macOS) do not expose pthread_setaffinity_np */
+    (void)core_id;
+    return 0;
 #endif
 }
 
@@ -184,7 +190,10 @@ static inline void mb_hex32(const uint8_t digest[32], char hex_out[65]) {
     hex_out[64] = '\0';
 }
 
-/* Derives deterministic 64-bit virgin seed from commitment_hex || beacon (ZND-32) */
+/*
+ * Derives deterministic 64-bit virgin seed matching ZND-32 canonical convention:
+ *   seed = uint64_le(SHA256(commit_hex ":" beacon)[0..7])
+ */
 static inline uint64_t mb_derive_virgin_seed(const char *manifest_json,
                                              const char *beacon,
                                              char commit_hex_out[65]) {
@@ -193,15 +202,16 @@ static inline uint64_t mb_derive_virgin_seed(const char *manifest_json,
     mb_hex32(c_dig, commit_hex_out);
 
     size_t blen = strlen(beacon);
-    uint8_t *buf = (uint8_t *)malloc(64u + blen);
+    uint8_t *buf = (uint8_t *)malloc(64u + 1u + blen);
     memcpy(buf, commit_hex_out, 64u);
-    memcpy(buf + 64u, beacon, blen);
+    buf[64u] = (uint8_t)':';
+    memcpy(buf + 65u, beacon, blen);
     uint8_t s_dig[32];
-    mb_sha256(buf, 64u + blen, s_dig);
+    mb_sha256(buf, 65u + blen, s_dig);
     free(buf);
 
     uint64_t seed = 0;
-    for (int i = 0; i < 8; ++i) seed = (seed << 8) | (uint64_t)s_dig[i];
+    for (int i = 0; i < 8; ++i) seed |= ((uint64_t)s_dig[i]) << (8u * (unsigned)i);
     return seed;
 }
 
@@ -313,15 +323,15 @@ static inline int mb_cmp_wdiff(const void *a, const void *b) {
 }
 
 /*
- * Exact two-sided Wilcoxon Signed-Rank Test on paired differences d_i = base_i - cand_i.
+ * Exact two-sided Wilcoxon Signed-Rank Test on paired log-ratios d_i = ln(base_i / cand_i).
  * Uses exact 2^m enumeration for m <= 20 (for m=15, 32,768 states < 0.3 ms);
- * normal approximation with continuity correction for m > 20.
+ * tie-corrected normal approximation with continuity correction for m > 20.
  */
 static inline double mb_wilcoxon_signed_rank_p(const double *base, const double *cand, size_t n) {
     mb_wdiff_t diffs[MB_MAX_ROUNDS];
     size_t m = 0;
     for (size_t i = 0; i < n && i < MB_MAX_ROUNDS; ++i) {
-        double d = base[i] - cand[i];
+        double d = (base[i] > 0.0 && cand[i] > 0.0) ? log(base[i] / cand[i]) : (base[i] - cand[i]);
         if (fabs(d) > 1e-15) {
             diffs[m].ad = fabs(d);
             diffs[m].sign = (d > 0.0) ? 1 : -1;
@@ -331,12 +341,15 @@ static inline double mb_wilcoxon_signed_rank_p(const double *base, const double 
     if (m == 0) return 1.0;
     qsort(diffs, m, sizeof(mb_wdiff_t), mb_cmp_wdiff);
 
-    /* Assign mid-ranks for ties */
+    /* Assign mid-ranks for ties and accumulate tie variance correction sum(t^3 - t) */
     double ranks[MB_MAX_ROUNDS];
+    double tie_corr = 0.0;
     for (size_t i = 0; i < m; ) {
         size_t j = i + 1u;
         while (j < m && fabs(diffs[j].ad - diffs[i].ad) <= 1e-15) j++;
         double avg_r = 0.5 * (double)(i + 1u + j);
+        double t = (double)(j - i);
+        if (t > 1.0) tie_corr += (t * t * t - t);
         for (size_t k = i; k < j; ++k) ranks[k] = avg_r;
         i = j;
     }
@@ -363,9 +376,26 @@ static inline double mb_wilcoxon_signed_rank_p(const double *base, const double 
     }
 
     double mu = (double)m * (double)(m + 1u) / 4.0;
-    double sigma = sqrt((double)m * (double)(m + 1u) * (double)(2u * m + 1u) / 24.0);
-    double z = (fabs(w_obs - mu) - 0.5) / sigma;
-    return erfc(z / sqrt(2.0));
+    double var = ((double)m * (double)(m + 1u) * (double)(2u * m + 1u) / 24.0) - (tie_corr / 48.0);
+    if (var <= 0.0) return 1.0;
+    double z = (fabs(w_obs - mu) - 0.5) / sqrt(var);
+    if (z <= 0.0) return 1.0;
+    double p = erfc(z / sqrt(2.0));
+    return (p > 1.0) ? 1.0 : p;
+}
+
+/* Exact two-sided paired binomial sign-test p-value for k successes in n trials (ZND-04) */
+static inline double mb_sign_test_p(size_t k, size_t n) {
+    if (n == 0) return 1.0;
+    size_t tail = (k < n - k) ? k : (n - k);
+    double sum = 0.0;
+    double binom = 1.0;
+    for (size_t i = 0; i <= tail; ++i) {
+        if (i > 0) binom = binom * (double)(n - i + 1u) / (double)i;
+        sum += binom;
+    }
+    double p = 2.0 * sum * ldexp(1.0, -(int)n);
+    return (p > 1.0) ? 1.0 : p;
 }
 
 /*
@@ -439,8 +469,10 @@ typedef struct {
     mb_stats_t   base_ns;          /* per-iteration ns */
     mb_stats_t   cand_ns;          /* per-iteration ns */
     mb_stats_t   speedup_paired;   /* base_i / cand_i (>1 means cand faster) */
+    double       paired_ratios[MB_MAX_ROUNDS]; /* raw per-round ABBA ratios for blind recomputation */
     size_t       cand_faster_cnt;  /* rounds where cand_i < base_i */
-    double       wilcoxon_p;       /* exact two-sided Wilcoxon Signed-Rank p-value */
+    double       sign_test_p;      /* exact two-sided binomial sign-test p-value (ZND-04) */
+    double       wilcoxon_p;       /* exact two-sided Wilcoxon Signed-Rank p-value on ln(ratio) */
     double       cliffs_delta;     /* non-parametric effect size in [-1, +1] */
     const char  *effect_label;     /* negligible / small / medium / large */
     mb_verdict_t verdict;
@@ -547,10 +579,12 @@ static inline mb_result_t mb_run_abba(const mb_config_t *cfg,
     }
 
     mb_global_sink ^= acc;
+    for (size_t r = 0; r < rounds; ++r) res.paired_ratios[r] = ratio_arr[r];
     res.base_ns = mb_compute_stats(base_arr, rounds, virgin_seed ^ 0x1111ULL);
     res.cand_ns = mb_compute_stats(cand_arr, rounds, virgin_seed ^ 0x2222ULL);
     res.speedup_paired = mb_compute_stats(ratio_arr, rounds, virgin_seed ^ 0x3333ULL);
     res.cand_faster_cnt = faster;
+    res.sign_test_p = mb_sign_test_p(faster, rounds);
     res.wilcoxon_p = mb_wilcoxon_signed_rank_p(base_arr, cand_arr, rounds);
     res.cliffs_delta = mb_cliffs_delta(base_arr, cand_arr, rounds);
     res.effect_label = mb_cliffs_label(res.cliffs_delta);
@@ -606,15 +640,17 @@ static inline void mb_print_markdown_row(const mb_result_t *r) {
            mb_verdict_str(r->verdict));
 }
 
-static inline int mb_write_json_bundle(const char *path,
-                                       const char *commit_hex,
-                                       uint64_t virgin_seed,
-                                       const mb_result_t *results,
-                                       size_t count) {
+static inline int mb_write_json_bundle_ex(const char *path,
+                                          const char *commit_hex,
+                                          uint64_t virgin_seed,
+                                          int pinned_core,
+                                          const mb_result_t *results,
+                                          size_t count) {
     FILE *fp = fopen(path, "wb");
     if (!fp) return 0;
     fprintf(fp, "{\n");
     fprintf(fp, "  \"merun_bench_version\": \"%s\",\n", MB_VERSION_STR);
+    fprintf(fp, "  \"pinned_core\": %d,\n", pinned_core);
     fprintf(fp, "  \"commitment_sha256\": \"%s\",\n", commit_hex);
     fprintf(fp, "  \"virgin_seed_u64\": %llu,\n", (unsigned long long)virgin_seed);
     fprintf(fp, "  \"benchmarks\": [\n");
@@ -628,11 +664,15 @@ static inline int mb_write_json_bundle(const char *path,
         fprintf(fp, "      \"rounds\": %u,\n", (unsigned)r->rounds);
         fprintf(fp, "      \"batch_iters\": %u,\n", (unsigned)r->batch_iters);
         fprintf(fp, "      \"base_p50_ns\": %.4f,\n", r->base_ns.median);
+        fprintf(fp, "      \"base_p95_ns\": %.4f,\n", r->base_ns.p95);
+        fprintf(fp, "      \"base_p99_ns\": %.4f,\n", r->base_ns.p99);
         fprintf(fp, "      \"base_ci95_lo_ns\": %.4f,\n", r->base_ns.ci95_lo);
         fprintf(fp, "      \"base_ci95_hi_ns\": %.4f,\n", r->base_ns.ci95_hi);
         fprintf(fp, "      \"base_cv_pct\": %.4f,\n", r->base_ns.cv_pct);
         fprintf(fp, "      \"base_riqr_pct\": %.4f,\n", r->base_ns.riqr_pct);
         fprintf(fp, "      \"cand_p50_ns\": %.4f,\n", r->cand_ns.median);
+        fprintf(fp, "      \"cand_p95_ns\": %.4f,\n", r->cand_ns.p95);
+        fprintf(fp, "      \"cand_p99_ns\": %.4f,\n", r->cand_ns.p99);
         fprintf(fp, "      \"cand_ci95_lo_ns\": %.4f,\n", r->cand_ns.ci95_lo);
         fprintf(fp, "      \"cand_ci95_hi_ns\": %.4f,\n", r->cand_ns.ci95_hi);
         fprintf(fp, "      \"cand_cv_pct\": %.4f,\n", r->cand_ns.cv_pct);
@@ -641,7 +681,13 @@ static inline int mb_write_json_bundle(const char *path,
         fprintf(fp, "      \"paired_ci95_lo\": %.6f,\n", r->speedup_paired.ci95_lo);
         fprintf(fp, "      \"paired_ci95_hi\": %.6f,\n", r->speedup_paired.ci95_hi);
         fprintf(fp, "      \"paired_riqr_pct\": %.4f,\n", r->speedup_paired.riqr_pct);
+        fprintf(fp, "      \"paired_ratios\": [");
+        for (size_t k = 0; k < r->rounds; ++k) {
+            fprintf(fp, "%.6f%s", r->paired_ratios[k], (k + 1u < r->rounds) ? ", " : "");
+        }
+        fprintf(fp, "],\n");
         fprintf(fp, "      \"cand_faster_rounds\": %u,\n", (unsigned)r->cand_faster_cnt);
+        fprintf(fp, "      \"sign_test_p\": %.8e,\n", r->sign_test_p);
         fprintf(fp, "      \"wilcoxon_p\": %.8e,\n", r->wilcoxon_p);
         fprintf(fp, "      \"cliffs_delta\": %.6f,\n", r->cliffs_delta);
         fprintf(fp, "      \"effect_label\": \"%s\",\n", r->effect_label);
@@ -653,6 +699,14 @@ static inline int mb_write_json_bundle(const char *path,
     fprintf(fp, "  ]\n}\n");
     fclose(fp);
     return 1;
+}
+
+static inline int mb_write_json_bundle(const char *path,
+                                       const char *commit_hex,
+                                       uint64_t virgin_seed,
+                                       const mb_result_t *results,
+                                       size_t count) {
+    return mb_write_json_bundle_ex(path, commit_hex, virgin_seed, -1, results, count);
 }
 
 #endif /* MERUN_BENCH_H */

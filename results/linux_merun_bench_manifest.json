@@ -1,0 +1,1 @@
+{"suite":"merun-bench-c17","version":"1.2.0","rounds":15,"max_riqr_pct":5.0,"declared_classes":{"fir3_q16sat_vs_fp64":"BOUND_CLASS_B","scrub_64B_vol64_vs_os":"CONDITIONAL_C","scrub_16KiB_vol64_vs_os":"CONDITIONAL_C"}}
