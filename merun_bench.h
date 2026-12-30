@@ -620,16 +620,16 @@ static inline mb_result_t mb_run_abba(const mb_config_t *cfg,
  * ========================================================================= */
 
 static inline void mb_print_markdown_header(void) {
-    printf("| Benchmark | B | Base p50 (ns) | Cand p50 (ns) | Speedup [95%% Boot CI] | rIQR | Wilcoxon p | Cliff d | Verdict |\n");
+    printf("| Benchmark | B | Base p50/p95/p99 (ns) | Cand p50/p95/p99 (ns) | Speedup [95%% Boot CI] | rIQR | Wilcoxon p | Cliff d | Verdict |\n");
     printf("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |\n");
 }
 
 static inline void mb_print_markdown_row(const mb_result_t *r) {
-    printf("| `%s` | %u | %.2f | %.2f | **%.3fx** [%.3f, %.3f] | %.2f%% | %.2e | %+.2f (%s) | `%s` |\n",
+    printf("| `%s` | %u | %.2f / %.2f / %.2f | %.2f / %.2f / %.2f | **%.3fx** [%.3f, %.3f] | %.2f%% | %.2e | %+.2f (%s) | `%s` |\n",
            r->name,
            (unsigned)r->batch_iters,
-           r->base_ns.median,
-           r->cand_ns.median,
+           r->base_ns.median, r->base_ns.p95, r->base_ns.p99,
+           r->cand_ns.median, r->cand_ns.p95, r->cand_ns.p99,
            r->speedup_paired.median,
            r->speedup_paired.ci95_lo,
            r->speedup_paired.ci95_hi,
@@ -666,6 +666,7 @@ static inline int mb_write_json_bundle_ex(const char *path,
         fprintf(fp, "      \"base_p50_ns\": %.4f,\n", r->base_ns.median);
         fprintf(fp, "      \"base_p95_ns\": %.4f,\n", r->base_ns.p95);
         fprintf(fp, "      \"base_p99_ns\": %.4f,\n", r->base_ns.p99);
+        fprintf(fp, "      \"base_max_ns\": %.4f,\n", r->base_ns.vmax);
         fprintf(fp, "      \"base_ci95_lo_ns\": %.4f,\n", r->base_ns.ci95_lo);
         fprintf(fp, "      \"base_ci95_hi_ns\": %.4f,\n", r->base_ns.ci95_hi);
         fprintf(fp, "      \"base_cv_pct\": %.4f,\n", r->base_ns.cv_pct);
@@ -673,11 +674,14 @@ static inline int mb_write_json_bundle_ex(const char *path,
         fprintf(fp, "      \"cand_p50_ns\": %.4f,\n", r->cand_ns.median);
         fprintf(fp, "      \"cand_p95_ns\": %.4f,\n", r->cand_ns.p95);
         fprintf(fp, "      \"cand_p99_ns\": %.4f,\n", r->cand_ns.p99);
+        fprintf(fp, "      \"cand_max_ns\": %.4f,\n", r->cand_ns.vmax);
         fprintf(fp, "      \"cand_ci95_lo_ns\": %.4f,\n", r->cand_ns.ci95_lo);
         fprintf(fp, "      \"cand_ci95_hi_ns\": %.4f,\n", r->cand_ns.ci95_hi);
         fprintf(fp, "      \"cand_cv_pct\": %.4f,\n", r->cand_ns.cv_pct);
         fprintf(fp, "      \"cand_riqr_pct\": %.4f,\n", r->cand_ns.riqr_pct);
         fprintf(fp, "      \"paired_speedup\": %.6f,\n", r->speedup_paired.median);
+        fprintf(fp, "      \"paired_p95\": %.6f,\n", r->speedup_paired.p95);
+        fprintf(fp, "      \"paired_p99\": %.6f,\n", r->speedup_paired.p99);
         fprintf(fp, "      \"paired_ci95_lo\": %.6f,\n", r->speedup_paired.ci95_lo);
         fprintf(fp, "      \"paired_ci95_hi\": %.6f,\n", r->speedup_paired.ci95_hi);
         fprintf(fp, "      \"paired_riqr_pct\": %.4f,\n", r->speedup_paired.riqr_pct);

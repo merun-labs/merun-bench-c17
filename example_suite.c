@@ -1,5 +1,5 @@
 /*
- * example_suite.c — MerunBench v1.1 End-to-End Reference Suite (ZND-33)
+ * example_suite.c — MerunBench v1.2 End-to-End Reference Suite (ZND-33)
  * Demonstrates all 4 taxonomy verdicts + auto-batching (<100 ns) on real
  * silicon via single-header `merun_bench.h`, emits `merun_bench_report.json`
  * for `merun_audit.py`, and measures harness + SHA-256 pre-reg overhead.

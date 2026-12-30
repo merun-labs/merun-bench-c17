@@ -6,7 +6,7 @@
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0009--8291--4263-A6CE39.svg)](https://orcid.org/0009-0009-8291-4263)
 [![Bitcoin Prior Art](https://img.shields.io/badge/Bitcoin%20Block-%23980431-F7931A.svg)](proof/registrarobra/README.md)
 
-**Reproducible artifact (`v1.2.0`, ACM/USENIX artifact evaluation guidelines) for ZND-33:** *"MerunBench: A Zero-Dependency, Cryptographically Grounded, Adversarial Benchmarking Suite for C/SIMD Systems"* (R. Morbeck, Merun Labs, Brasília, DF, Brazil).
+**Reproducible artifact (`v1.2.0`, self-contained C17/Python benchmark suite) for ZND-33:** *"MerunBench: A Zero-Dependency, Cryptographically Grounded, Adversarial Benchmarking Suite for C/SIMD Systems"* (R. Morbeck, Merun Labs, Brasília, DF, Brazil).
 
 ## Drop-In Single-Header Usage (`merun_bench.h`)
 
@@ -68,8 +68,8 @@ Evaluated across **Windows 11 / `AMD Ryzen 9 3950X` (`MSVC 19.50 /O2 /W4 /WX`, v
 
 *\*Under desktop `loadavg = 1.49`, `popcnt32_1w_autobatch` honestly triggered fail-closed `NOISY_RETRY` (`match=True` in blind audit); idle v1.1 run achieved `14.822x`, `rIQR = 0.32%`, `APPROVE`.*
 
-- **Cross-Compiler Class-B Inversion (Confirmed with Real FNV-1a Parity `0x123830a6`):** `fir3_q16sat_vs_fp64` is `BOUND_CLASS_B` (`0.598x`) on Zen 2 / `MSVC 19.50` yet flips to `APPROVE` (`1.076x`, `rIQR = 0.28%`, `33` zero-FP insns) on Arrow Lake / `GCC 15.2.0`.
-- **Dual-ABI Static ISA Gate (`3/3 PASS`):** `popcount_swar` (`153` MSVC / `52` GCC insns), `fir3_q16_sat_cand` (`37` / `33` insns), and `popcnt32_swar_1w` (`17` / `19` insns) all verified at `FP=0 FMA=0 DIV=0 CHK=0 EVEX=0`.
+- **Cross-Compiler Class-B Inversion (Confirmed with Exact 64-Bit Q16.16 Accumulator Parity `0x000000001398ac66`):** `fir3_q16sat_vs_fp64` is `BOUND_CLASS_B` (`0.598x`) on Zen 2 / `MSVC 19.50` yet flips to `APPROVE` (`1.076x`, `rIQR = 0.28%`, `33` zero-FP insns) on Arrow Lake / `GCC 15.2.0`.
+- **Dual-ABI Static ISA Gate (`3/3 PASS`):** `popcount_swar` (`153` MSVC / `52` GCC insns), `fir3_q16_sat_cand` (`32` / `33` insns), and `popcnt32_swar_1w` (`17` / `19` insns) all verified at `FP=0 FMA=0 DIV=0 CHK=0 EVEX=0`.
 - **Harness + Bootstrap/Wilcoxon Overhead:** `5.64 ms` (`1.25 ns/iter` noop) on AMD Zen 2; `4.91 ms` (`0.59 ns/iter` noop) on Intel Arrow Lake v1.2; blind audit completes in `1.77 ms`.
 
 ## The Merun Labs Grounded Benchmarking Canon
@@ -97,7 +97,7 @@ build_msvc.bat
 
 ## Companion Papers & Provenance
 
-- **Bilingual Preprints (`v1.2`, `CC BY 4.0`):** [`paper/ZND-33_MerunBench_v1_Single_Header_C17_EN.pdf`](paper/ZND-33_MerunBench_v1_Single_Header_C17_EN.pdf) (`EN`) · [`paper/ZND-33_MerunBench_v1_Single_Header_C17_PT-BR.pdf`](paper/ZND-33_MerunBench_v1_Single_Header_C17_PT-BR.pdf) (`PT-BR`).
+- **Bilingual Preprints (`v1.4`, `CC BY 4.0`):** [`paper/ZND-33_MerunBench_v1_Single_Header_C17_EN.pdf`](paper/ZND-33_MerunBench_v1_Single_Header_C17_EN.pdf) (`EN`) · [`paper/ZND-33_MerunBench_v1_Single_Header_C17_PT-BR.pdf`](paper/ZND-33_MerunBench_v1_Single_Header_C17_PT-BR.pdf) (`PT-BR`).
 - **Prior-Art Anchoring (Bitcoin Block `#980431`):** Independent Bitcoin mainnet timestamping via RegistrarObra in [`proof/registrarobra/`](proof/registrarobra/README.md) (`TX 649e5a3540511b4a08b392751b2f48c07128f000c3e2c7defbe2efbcd43c861f` — 8-language certificates + `.ots` OpenTimestamps proofs for the `v1.0` prior-art release).
 
 ## Methodology Note
